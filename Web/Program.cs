@@ -1,5 +1,9 @@
 using DotNetEnv;
+using GoogleIntegrationService.Infrastructure.Data;
 using GoogleIntegrationService.Infrastructure.Google;
+using GoogleIntegrationService.Services;
+using Microsoft.EntityFrameworkCore;
+using GoogleIntegrationService.Web.Extensions;
 
 Env.TraversePath().Load();
 
@@ -19,13 +23,32 @@ builder.Services.AddCors(options =>
     });
 });
 
+builder.Services.AddDbContext<AppDbContext>(options =>
+    options.UseSqlite(builder.Configuration.GetConnectionString("AppDb")));
+
 builder.Services.AddSingleton<IYouTubeUserService, YouTubeUserService>();
+builder.Services.AddSingleton<IGoogleTokenRefresher, GoogleTokenRefresher>();
 builder.Services.AddMediatR(cfg =>
 {
     cfg.RegisterServicesFromAssembly(typeof(Program).Assembly);
 });
 
+
+
+builder.Services.AddScoped<TokenService>();
+builder.Services.AddScoped<IUserAccountService, UserAccountService>();
+builder.Services.AddJwtAuthentication(builder.Configuration);
+builder.Services.AddGoogleAuthentication(builder.Configuration);
 var app = builder.Build();
+
+using (var scope = app.Services.CreateScope())
+{
+    scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.Migrate();
+}
+
+app.UseCors();
+app.UseAuthentication();
+app.UseAuthorization();
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
@@ -34,8 +57,6 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
-
-app.UseCors();
 
 app.MapControllers();
 
