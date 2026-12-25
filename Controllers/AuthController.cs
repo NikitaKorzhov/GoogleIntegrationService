@@ -64,9 +64,14 @@ public class AuthController : ControllerBase
 
         var accessToken = result.Properties.GetString("access_token");
         var refreshToken = result.Properties.GetString("refresh_token");
+        var expiresInRaw = result.Properties.GetString("expires_in");
+
+        DateTime? expiresAtUtc = double.TryParse(expiresInRaw, out var expiresInSeconds)
+            ? DateTime.UtcNow.AddSeconds(expiresInSeconds)
+            : null;
 
         // Google id is used as the username: look up the existing user or create a new one.
-        await _userAccountService.UpsertGoogleUserAsync(googleId, email, accessToken, refreshToken);
+        await _userAccountService.UpsertGoogleUserAsync(googleId, email, accessToken, refreshToken, expiresAtUtc);
 
         await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
 

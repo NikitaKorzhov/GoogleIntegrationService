@@ -1,5 +1,6 @@
 using GoogleIntegrationService.Domain;
 using GoogleIntegrationService.Infrastructure.Data;
+using GoogleIntegrationService.Infrastructure.Google;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
@@ -16,23 +17,36 @@ public interface IUserAccountService
         string? email,
         string? googleToken,
         string? googleRefreshToken,
+        DateTime? googleTokenExpiresAtUtc,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Looks up the stored Google access token for a user by their Google id.</summary>
+    /// <summary>
+    /// Looks up the stored Google access token for a user by their Google id, transparently
+    /// refreshing it first via their stored Google refresh token if it has expired.
+    /// </summary>
     Task<string?> GetGoogleTokenAsync(string googleId, CancellationToken cancellationToken = default);
 }
 
 public class UserAccountService : IUserAccountService
 {
-    private readonly AppDbContext _db;
+    // Refresh a little ahead of the real expiry to absorb the time the request itself takes.
+    private static readonly TimeSpan ExpiryBuffer = TimeSpan.FromMinutes(1);
 
-    public UserAccountService(AppDbContext db) => _db = db;
+    private readonly AppDbContext _db;
+    private readonly IGoogleTokenRefresher _tokenRefresher;
+
+    public UserAccountService(AppDbContext db, IGoogleTokenRefresher tokenRefresher)
+    {
+        _db = db;
+        _tokenRefresher = tokenRefresher;
+    }
 
     public async Task<AppUser> UpsertGoogleUserAsync(
         string googleId,
         string? email,
         string? googleToken,
         string? googleRefreshToken,
+        DateTime? googleTokenExpiresAtUtc,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(googleId))
@@ -55,6 +69,7 @@ public class UserAccountService : IUserAccountService
         user.Email = email;
         user.GoogleToken = googleToken ?? string.Empty;
         user.GoogleRefreshToken = googleRefreshToken;
+        user.GoogleTokenExpiresAtUtc = googleTokenExpiresAtUtc;
 
         try
         {
@@ -73,6 +88,7 @@ public class UserAccountService : IUserAccountService
             existing.Email = email;
             existing.GoogleToken = googleToken ?? string.Empty;
             existing.GoogleRefreshToken = googleRefreshToken;
+            existing.GoogleTokenExpiresAtUtc = googleTokenExpiresAtUtc;
             await _db.SaveChangesAsync(cancellationToken);
             return existing;
         }
@@ -80,15 +96,27 @@ public class UserAccountService : IUserAccountService
         return user;
     }
 
-    public Task<string?> GetGoogleTokenAsync(string googleId, CancellationToken cancellationToken = default)
+    public async Task<string?> GetGoogleTokenAsync(string googleId, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(googleId))
             throw new ArgumentException("Google id is required.", nameof(googleId));
 
-        return _db.AppUsers
-            .Where(u => u.UserName == googleId)
-            .Select(u => (string?)u.GoogleToken)
-            .FirstOrDefaultAsync(cancellationToken);
+        var user = await _db.AppUsers.FirstOrDefaultAsync(u => u.UserName == googleId, cancellationToken);
+        if (user is null || string.IsNullOrWhiteSpace(user.GoogleToken))
+            return null;
+
+        var isExpired = user.GoogleTokenExpiresAtUtc is null
+            || user.GoogleTokenExpiresAtUtc <= DateTime.UtcNow + ExpiryBuffer;
+
+        if (!isExpired || string.IsNullOrWhiteSpace(user.GoogleRefreshToken))
+            return user.GoogleToken;
+
+        var refreshed = await _tokenRefresher.RefreshAsync(user.GoogleRefreshToken, cancellationToken);
+        user.GoogleToken = refreshed.AccessToken;
+        user.GoogleTokenExpiresAtUtc = refreshed.ExpiresAtUtc;
+        await _db.SaveChangesAsync(cancellationToken);
+
+        return user.GoogleToken;
     }
 
     private static bool IsUniqueConstraintViolation(DbUpdateException ex, string columnName) =>

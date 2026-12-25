@@ -30,11 +30,12 @@ public static class GoogleAuthExtensions
                     return Task.CompletedTask;
                 };
 
-                // Store the access_token and refresh_token in the context properties
+                // Store the access_token, refresh_token and expiry in the context properties
                 options.Events.OnCreatingTicket = context =>
                 {
                     context.Properties.SetString("access_token", context.AccessToken);
                     context.Properties.SetString("refresh_token", context.RefreshToken);
+                    context.Properties.SetString("expires_in", context.ExpiresIn?.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
                     return Task.CompletedTask;
                 };
             });

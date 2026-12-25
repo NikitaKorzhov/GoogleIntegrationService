@@ -7,4 +7,5 @@ public class AppUser
     public string UserName { get; set; } = string.Empty;
     public string GoogleToken { get; set; } = string.Empty;
     public string? GoogleRefreshToken { get; set; }
+    public DateTime? GoogleTokenExpiresAtUtc { get; set; }
 }

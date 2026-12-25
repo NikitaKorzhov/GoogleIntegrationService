@@ -27,6 +27,7 @@ builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlite(builder.Configuration.GetConnectionString("AppDb")));
 
 builder.Services.AddSingleton<IYouTubeUserService, YouTubeUserService>();
+builder.Services.AddSingleton<IGoogleTokenRefresher, GoogleTokenRefresher>();
 builder.Services.AddMediatR(cfg =>
 {
     cfg.RegisterServicesFromAssembly(typeof(Program).Assembly);
